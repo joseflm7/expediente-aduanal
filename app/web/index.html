@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expediente Aduanal · Pedimentos y facturas por número de serie</title>
+<meta name="description" content="Encuentra el pedimento pagado y la factura de cada herramienta, aunque estén escaneados, y arma el expediente de exportación.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M9 8h10l4 4v12H9z' fill='white'/><path d='M12 15h8M12 19h8' stroke='%232563eb' stroke-width='2'/></svg>">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="cabecera">
+  <div class="contenedor cab-fila">
+    <div>
+      <p class="kicker" id="kicker">Comercio exterior · Pedimentos y facturas</p>
+      <h1>Expediente Aduanal</h1>
+      <p class="lema">Encuentra el <strong>pedimento pagado</strong> y la <strong>factura</strong> de cada herramienta, aunque estén escaneados, y arma el expediente de exportación.</p>
+    </div>
+    <nav class="tabs-principal" role="tablist" aria-label="Secciones">
+      <button role="tab" data-vista="buscar" aria-selected="true">Buscar herramienta</button>
+      <button role="tab" data-vista="documentos" aria-selected="false">Documentos <span class="cnt" id="c-docs">0</span></button>
+      <button role="tab" data-vista="envio" aria-selected="false">Mi envío <span class="cnt" id="c-envio">0</span></button>
+    </nav>
+  </div>
+</header>
+
+<main class="contenedor">
+  <p class="aviso" id="aviso-modo">Demo pública con documentos <strong>ficticios</strong>. Lo que subas se guarda solo en tu espacio y se borra a las 24 horas. Para documentos reales de una empresa usa la <a href="https://github.com/joseflm7/expediente-aduanal/releases/latest">versión de escritorio</a> (no sube nada a internet) y pide permiso a tu área.</p>
+
+  <!-- Sin documentos -->
+  <section class="tarjeta vacio-inicial" id="inicio" hidden>
+    <h2>Empieza cargando tus pedimentos y facturas</h2>
+    <p class="sub">PDF con texto, PDF escaneados o fotos (JPG, PNG). También un ZIP con todo. El programa lee cada hoja, encuentra las herramientas por número de serie y revisa que el pedimento esté pagado.</p>
+    <div class="botones">
+      <button class="btn primario" type="button" id="btn-ejemplo">Probar con documentos de ejemplo</button>
+      <button class="btn" type="button" data-ir="documentos">Subir mis documentos</button>
+    </div>
+    <ol class="pasos">
+      <li><strong>Sube</strong> los pedimentos y facturas que te mandan por correo o el almacén.</li>
+      <li><strong>Busca</strong> por número de serie, número de parte, descripción ("barrena 8½ PDC"), modelo, factura o pedimento.</li>
+      <li><strong>Copia</strong> el país de origen y el HTC, y descarga el expediente con el Excel de revisión.</li>
+    </ol>
+  </section>
+
+  <!-- BUSCAR -->
+  <section class="vista" id="vista-buscar">
+    <div class="tarjeta">
+      <form class="buscador" id="form-buscar" role="search">
+        <label class="sr" for="q">Buscar herramienta</label>
+        <input id="q" type="search" autocomplete="off" placeholder="Serie, número de parte, descripción (barrena 8½ PDC), modelo, IADC, factura o pedimento">
+        <button class="btn primario" type="submit">Buscar</button>
+      </form>
+      <div class="ejemplos" id="ejemplos">
+        <span class="sub">Prueba:</span>
+        <button type="button" class="chip" data-q="JF7842">JF7842</button>
+        <button type="button" class="chip" data-q="barrena 8½ PDC">barrena 8½ PDC</button>
+        <button type="button" class="chip" data-q="XD616">modelo XD616</button>
+        <button type="button" class="chip" data-q="USMX457930">factura USMX457930</button>
+        <button type="button" class="chip" data-q="tricono">tricono</button>
+        <button type="button" class="chip" data-q="Italia">Italia</button>
+        <button type="button" class="enlace" id="btn-lista-abre">¿Tienes una lista? Pégala aquí</button>
+      </div>
+      <div class="lista-pegar" id="lista-pegar" hidden>
+        <label for="lista-texto">Una serie, número de parte o descripción por renglón (puedes pegar una columna de Excel o un correo)</label>
+        <textarea id="lista-texto" rows="5" placeholder="JF7842&#10;IT88213&#10;NO5600"></textarea>
+        <div class="botones"><button class="btn primario" type="button" id="btn-lista">Buscar la lista</button>
+          <button class="btn" type="button" id="btn-lista-cierra">Cerrar</button></div>
+      </div>
+      <div class="filtros">
+        <label>País de origen <select id="f-pais"><option value="">Todos</option></select></label>
+        <label>Estado <select id="f-estado">
+          <option value="">Todos</option>
+          <option value="lista">Lista: pedimento pagado y factura</option>
+          <option value="sin_pagar">Pedimento sin pagar</option>
+          <option value="sin_pedimento">Sin pedimento</option>
+          <option value="falta_factura">Falta la factura</option>
+          <option value="pago_dudoso">Revisar el pago</option>
+        </select></label>
+        <label>Tipo <select id="f-tipo"><option value="">Todos</option></select></label>
+      </div>
+    </div>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="tarjeta" id="res-lista" hidden></div>
+
+    <div class="tarjeta">
+      <div class="barra-res"><span id="conteo" aria-live="polite"></span>
+        <button class="btn mini" type="button" id="btn-agregar-todas" hidden>Agregar todas al envío</button></div>
+      <div class="tabla-wrap"><table id="tabla"></table></div>
+      <p class="vacio" id="vacio" hidden>No encontré herramientas con esa búsqueda. Revisa el número o prueba con el número de parte o la descripción.</p>
+    </div>
+  </section>
+
+  <!-- DOCUMENTOS -->
+  <section class="vista" id="vista-documentos" hidden>
+    <div class="tarjeta">
+      <h2>Subir documentos</h2>
+      <div class="zona" id="zona" tabindex="0" role="button" aria-label="Elegir pedimentos y facturas">
+        <input type="file" id="archivos" multiple accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff,.zip" hidden>
+        <strong>Arrastra aquí pedimentos y facturas</strong>
+        <span>PDF (con texto o escaneados), fotos JPG/PNG o un ZIP · o haz clic para elegir</span>
+      </div>
+      <ul class="progreso" id="progreso"></ul>
+      <div class="botones"><button class="btn" type="button" id="btn-ejemplo-2">Cargar documentos de ejemplo</button>
+        <button class="btn peligro" type="button" id="btn-borrar-todo">Borrar todos mis documentos</button></div>
+    </div>
+    <div class="tarjeta">
+      <h2>Pedimentos</h2>
+      <p class="sub">Un pedimento solo sirve para exportar si está <strong>pagado</strong>. Las facturas en rojo están declaradas en el pedimento pero no las has cargado.</p>
+      <div class="tabla-wrap"><table id="tabla-ped"></table></div>
+    </div>
+    <div class="tarjeta">
+      <h2>Facturas y otros documentos</h2>
+      <div class="tabla-wrap"><table id="tabla-fac"></table></div>
+    </div>
+  </section>
+
+  <!-- MI ENVÍO -->
+  <section class="vista" id="vista-envio" hidden>
+    <div class="tarjeta">
+      <h2>Mi envío</h2>
+      <p class="sub">Agrega las herramientas que vas a exportar. Aquí ves qué documentos tienes y cuáles faltan, adjuntas las fotos y descargas el expediente con el Excel de revisión.</p>
+      <div class="filtros envio-opciones">
+        <label>País destino <select id="e-pais"></select></label>
+        <label>Columna "número clave" del Excel <select id="e-clave">
+          <option value="modelo">Modelo de la barrena</option>
+          <option value="iadc">Código IADC</option>
+          <option value="parte">Número de parte</option>
+          <option value="ninguna">No incluir</option>
+        </select></label>
+      </div>
+      <div class="checklist" id="checklist"></div>
+      <div class="tabla-wrap"><table id="tabla-envio"></table></div>
+      <p class="vacio" id="envio-vacio">Todavía no agregas herramientas. Búscalas y usa el botón <strong>+ Envío</strong>.</p>
+      <div class="otros">
+        <label class="btn" for="otros">Adjuntar otros documentos (TCC, permisos…)</label>
+        <input type="file" id="otros" multiple hidden>
+        <ul id="lista-otros"></ul>
+      </div>
+      <label class="notas">Notas para quien revisa <textarea id="e-notas" rows="2" placeholder="Ej.: envío para el pozo X, cliente Y"></textarea></label>
+      <div class="botones">
+        <button class="btn" type="button" id="btn-excel">Descargar Excel de revisión</button>
+        <button class="btn primario" type="button" id="btn-zip">Descargar expediente (ZIP)</button>
+        <button class="btn" type="button" id="btn-vaciar">Vaciar envío</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="error" id="error" role="alert" hidden></p>
+  <div class="cargando" id="cargando" hidden><span class="spinner" aria-hidden="true"></span><span id="cargando-txt">Leyendo documentos…</span></div>
+</main>
+
+<dialog id="ficha" aria-labelledby="ficha-titulo"><div class="dlg-barra"><span class="sub" id="ficha-sub"></span><button class="btn mini" type="button" data-cierra>Cerrar ✕</button></div><div class="dlg-cuerpo" id="ficha-cuerpo"></div></dialog>
+<dialog id="explicado" aria-labelledby="exp-titulo"><div class="dlg-barra"><span class="sub">Pedimento explicado</span><button class="btn mini" type="button" data-cierra>Cerrar ✕</button></div><div class="dlg-cuerpo" id="exp-cuerpo"></div></dialog>
+
+<footer class="pie contenedor">Proyecto de <a href="https://joseflm7.github.io">José Francisco López Macías</a> · Python, FastAPI, Tesseract OCR y JavaScript · <a href="https://github.com/joseflm7/expediente-aduanal">Código</a> · <a href="/docs">API</a></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
