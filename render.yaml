@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: expediente-aduanal
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/salud
+    envVars:
+      - key: HORAS_RETENCION
+        value: "24"
+      - key: EXPEDIENTE_MAX_OCR
+        value: "12"
