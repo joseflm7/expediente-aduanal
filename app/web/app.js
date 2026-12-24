@@ -41,11 +41,16 @@ const archivoUrl = (id, hoja, descargar) => `/api/documentos/${id}/archivo?espac
 
 // ---------------------------------------------------------------- vistas
 let vista = 'buscar';
-function irA(v) {
-  vista = v;
+// Solo muestra u oculta secciones; no vuelve a pedir datos (si lo hiciera, se haría un ciclo con pintaTotales)
+function pintaVista() {
+  const v = vista;
   document.querySelectorAll('.tabs-principal button').forEach(b => b.setAttribute('aria-selected', b.dataset.vista === v));
   ['buscar', 'documentos', 'envio'].forEach(x => { $(`#vista-${x}`).hidden = x !== v || (x === 'buscar' && totales.herramientas === 0 && !hayDocs); });
   $('#inicio').hidden = !(v === 'buscar' && !hayDocs);
+}
+function irA(v) {
+  vista = v;
+  pintaVista();
   if (v === 'documentos') cargaDocumentos();
   if (v === 'envio') pintaEnvio();
   muestraError('');
@@ -77,7 +82,7 @@ function pintaTotales(t) {
   };
   opciones('#f-pais', t.paises || [], pais);
   opciones('#f-tipo', t.tipos || [], x => x);
-  irA(vista);
+  pintaVista();
 }
 
 // ---------------------------------------------------------------- buscar
