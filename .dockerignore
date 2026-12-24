@@ -1,0 +1,7 @@
+.git
+.github
+tests
+scripts
+docs
+*.sqlite3
+__pycache__
