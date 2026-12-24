@@ -255,7 +255,7 @@ class Indice:
                 facturas.append({"numero": f["numero"], "cargada": bool(cargada), "doc_id": cargada[0]["id"] if cargada else None})
             salida.append({"doc_id": d["id"], "archivo": d["nombre"], "numero": p.get("numero", ""), "clave": p.get("clave", ""),
                            "estado_pago": p.get("estado_pago"), "fecha_pago": p.get("fecha_pago", ""),
-                           "fecha_entrada": p.get("fecha_entrada", ""), "partidas": len(p.get("partidas", [])), "facturas": facturas,
+                           "motivos": (p.get("pago") or {}).get("motivos", []), "fecha_entrada": p.get("fecha_entrada", ""), "partidas": len(p.get("partidas", [])), "facturas": facturas,
                            "paginas": d.get("paginas", 0), "ocr": bool(d.get("ocr_paginas"))})
         return sorted(salida, key=lambda x: -_fecha(x["fecha_pago"] or x["fecha_entrada"]).toordinal())
 

@@ -26,7 +26,9 @@ def pedimento(p: dict) -> dict:
     sig_pago = {"pagado": f"PAGADO el {p.get('fecha_pago')}" + (f" en {pago.get('banco')}" if pago.get("banco") else "")
                 + (f", operación {pago.get('operacion')}" if pago.get("operacion") else ""),
                 "dudoso": "Datos de pago incompletos: revisa el sello o la certificación del banco en el documento.",
-                "sin_pagar": "SIN PAGAR: no tiene fecha ni certificación de pago. No sirve para exportar."}.get(estado, "")
+                "sin_pagar": "SIN PAGAR: no sirve para exportar."}.get(estado, "")
+    if estado != "pagado" and pago.get("motivos"):
+        sig_pago += " " + " ".join(pago["motivos"])
     encabezado = [
         _campo("numero", num, sig_num),
         _campo("tipo_operacion", p.get("tipo_operacion"), C.explica(C.TIPO_OPERACION, p.get("tipo_operacion"))),
@@ -39,7 +41,7 @@ def pedimento(p: dict) -> dict:
         _campo("valor_dolares", _dinero(p.get("valor_dolares")), "dólares"),
         _campo("valor_aduana", _dinero(p.get("valor_aduana")), "pesos"),
         _campo("fecha_entrada", p.get("fecha_entrada")),
-        _campo("fecha_pago", p.get("fecha_pago") or "—", "" if p.get("fecha_pago") else "Vacía: el pedimento no se ha pagado."),
+        _campo("fecha_pago", p.get("fecha_pago") or "—", ("Fecha anotada; solo cuenta si el banco certificó el pago." if estado != "pagado" else "") if p.get("fecha_pago") else "Vacía: el pedimento no se ha pagado."),
         _campo("pago", ", ".join(pago.get("senales") or []) or "—", sig_pago),
         _campo("importador", f"{p.get('importador_rfc', '')} {p.get('importador', '')}".strip()),
         _campo("proveedor", f"{p.get('proveedor_id', '')} {p.get('proveedor', '')}".strip()),

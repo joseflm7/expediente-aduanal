@@ -53,6 +53,42 @@ def _num(t: str | None) -> float | None:
         return None
 
 
+def fecha_limpia(token: str) -> str:
+    """Convierte fechas como 03/08/2020, 03/08/20, 03//0/8/20 o 01/10/7120 (OCR leyó // como /1) a dd/mm/aaaa."""
+    from datetime import date
+    from itertools import combinations
+    d = re.sub(r"\D", "", _digitos(token or ""))
+
+    def valida(x: str) -> str:
+        if len(x) == 6:
+            x = x[:4] + "20" + x[4:]
+        if len(x) != 8:
+            return ""
+        try:
+            f = date(int(x[4:]), int(x[2:4]), int(x[:2]))
+        except ValueError:
+            return ""
+        return f.strftime("%d/%m/%Y") if 1990 <= f.year <= 2100 else ""
+
+    if valida(d):
+        return valida(d)
+    unos = [i for i, c in enumerate(d) if c == "1"]
+    for n in (1, 2):
+        for quita in combinations(unos, n):
+            v = valida("".join(c for i, c in enumerate(d) if i not in quita))
+            if v:
+                return v
+    return ""
+
+
+def _fecha_de(etiqueta: str, texto: str) -> str:
+    for m in re.finditer(etiqueta + r"\s*:?\s*([0-9OIl][0-9OIl/]{5,11})", texto, re.I):
+        f = fecha_limpia(m.group(1))
+        if f:
+            return f
+    return ""
+
+
 def _busca(patron: str, texto: str, grupo: int = 1, flags=re.I) -> str:
     m = re.search(patron, texto, flags)
     return m.group(grupo).strip() if m else ""
@@ -80,7 +116,7 @@ def _hoja_de(texto: str, pos: int) -> int:
 
 # ------------------------------------------------------------------ pedimento
 _PARTIDA = re.compile(
-    r"^\s*(\d{1,4})\s+([0-9OIlSB]{8})\s+([0-9OI]{2})\s+([0-9OI])\s+([0-9OI])\s+([0-9OI]{1,2})\s+(" + NUM + r")\s+"
+    r"^\s*(\d{1,4})\s+([0-9OIlSB]{8})\s+([0-9OI]{1,2})\s+([0-9OI])\s+([0-9OI])\s+([0-9OI]{1,2})\s+(" + NUM + r")\s+"
     r"([0-9OI]{1,2})\s+(" + NUM + r")\s+([A-Z]{3})\s+([A-Z]{3})\s*$", re.M)
 _SERIE = re.compile(r"(?:NUM\.?\s*(?:DE\s*)?SERIE|N[OUÚ]M\.?\s*SERIE|S/N|SERIAL(?:\s*N[O0]\.?)?)\s*:?\s*([A-Z0-9\[\]|][A-Z0-9\-]{2,})", re.I)
 _PARTE = re.compile(r"(?:NUM\.?\s*(?:DE\s*)?PARTE|N[OUÚ]M\.?\s*PARTE|P/N|PART\s*N[O0]\.?)\s*:?\s*([A-Z0-9\[\]|][A-Z0-9\-]{2,})", re.I)
@@ -106,14 +142,24 @@ def pedimento(texto: str) -> dict:
     p["valor_aduana"] = _num(_busca(r"VALOR\s*ADUANA\s*:?\s*(" + NUM + ")", t))
     p["importador_rfc"] = _busca(r"RFC\s*:?\s*(" + RFC + ")", t)
     p["importador"] = _busca(r"RAZ[OÓ]N\s*SOCIAL\s*:?\s*(.+)", t)
-    p["fecha_entrada"] = _busca(r"ENTRADA\s*:?\s*(" + FECHA + ")", t)
-    p["fecha_pago"] = _busca(r"(?<!DE )PAGO\s*:?\s*(" + FECHA + ")", t) or _busca(r"FECHA\s*DE\s*PAGO\s*:?\s*(" + FECHA + ")", t)
-    p["proveedor_id"] = _busca(r"ID\.?\s*FISCAL\s*:?\s*([A-Z0-9\-]+)", t)
+    p["importador"] = re.sub(r"^CURP\s*:?\s*[A-Z0-9]{18}\s*", "", p["importador"], flags=re.I)
+    p["fecha_entrada"] = _fecha_de(r"ENTRADA", t)
+    p["fecha_pago"] = _fecha_de(r"(?<!DE )PAGO", t) or _fecha_de(r"FECHA\s*DE\s*PAGO", t)
+    p["proveedor_id"] = _busca(r"ID\.?\s*FISCAL\s*:?\s*([A-Z0-9\-]*\d[A-Z0-9\-]*)", t)
     p["proveedor"] = _busca(r"ID\.?\s*FISCAL.*?NOMBRE\s*:?\s*(.+?)(?:\s+VINCULACI[OÓ]N|\s+DOMICILIO|$)", t, flags=re.I | re.M)
+    if not p["proveedor_id"] or p["proveedor"].upper().startswith((",", "DENOMINACION")):
+        # Formato en tabla: encabezados en un renglón y los datos en el siguiente
+        m = re.search(r"ID\.?\s*FISCAL[^\n]*\n\s*([A-Z0-9\-]*\d[A-Z0-9\-]*)\s+(.+)", t, re.I)
+        if m:
+            p["proveedor_id"] = m.group(1)
+            nombre = re.match(r"(.+?\b(?:LLC|INC|LTD|CORP|CORPORATION|GMBH|S\.?\s?A\.?(?:\s*DE\s*C\.?\s?V\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?P\.?\s?A\.?|AS|PLC|CO)\b\.?)", m.group(2), re.I)
+            p["proveedor"] = (nombre.group(1) if nombre else m.group(2)).strip()
     p["vinculacion"] = _busca(r"VINCULACI[OÓ]N\s*:?\s*(SI|NO|[01])\b", t).upper()
     p["guia"] = _busca(r"GU[IÍ]A\s*/?\s*ORDEN\s*EMBARQUE\)?\s*:?\s*([A-Z0-9\-]+)", t)
     p["contenedor"] = _busca(r"CONTENEDOR\s*:?\s*([A-Z]{4}\d{6,7})", t)
     p["agente"] = _busca(r"RAZ\.?\s*SOC\.?\s*:?\s*(.+?)\s+RFC", t)
+    if p["agente"].upper().startswith("FALTA"):
+        p["agente"] = "FALTA"
     p["patente"] = _busca(r"PATENTE(?:\s*O\s*AUTORIZACI[OÓ]N)?\s*:?\s*(\d{4})", t)
 
     # Pago: fecha de pago + datos del banco
@@ -122,13 +168,6 @@ def pedimento(texto: str) -> dict:
                  "banco": _busca(r"BANCO\s*:?\s*([A-Z][A-Z .,]+?)(?:\s{2,}|\s+FECHA|$)", t, flags=re.I | re.M),
                  "operacion": _busca(r"OPERACI[OÓ]N\s*BANCARIA\s*:?\s*(\d+)", t),
                  "linea_captura": _busca(r"L[IÍ]NEA\s*DE\s*CAPTURA\s*:?\s*([A-Z0-9]+)", t)}
-    if p["fecha_pago"] and senales:
-        p["estado_pago"] = "pagado"
-    elif p["fecha_pago"] or senales:
-        p["estado_pago"] = "dudoso"
-    else:
-        p["estado_pago"] = "sin_pagar"
-
     # Cuadro de liquidación
     liq = []
     for m in re.finditer(r"^\s*(DTA|IVA\s*PRV|IVA|IGI|IGE|PRV|IEPS)\s+(\d{1,2})\s+(" + NUM + r")", t, re.M):
@@ -136,6 +175,31 @@ def pedimento(texto: str) -> dict:
     p["liquidacion"] = liq
     p["total_efectivo"] = _num(_busca(r"EFECTIVO\s*:?\s*(" + NUM + ")", t))
     p["total"] = _num(_busca(r"TOTAL\s*:?\s*(" + NUM + ")", t))
+
+    # ¿Está pagado? Se necesita fecha de pago y la certificación del banco. Además se buscan señales de que
+    # el documento es un borrador: la palabra PROFORMA, total en cero con impuestos calculados o sin firma.
+    n = normaliza(t)
+    motivos = []
+    if re.search(r"\bPRO\s*-?\s*FORMA\b", n):
+        motivos.append("Dice PROFORMA: es un borrador, no el pedimento pagado.")
+    if not senales:
+        motivos.append("No trae la certificación del banco (sello de pago).")
+    if not p["fecha_pago"]:
+        motivos.append("No tiene fecha de pago.")
+    if p["total"] == 0 and any((l["importe"] or 0) > 0 for l in liq):
+        motivos.append("El total pagado es 0 aunque tiene impuestos calculados.")
+    if re.search(r"FIRMA\s*ELECTRONICA\s*AVANZADA\s*:?\s*FALTA", n):
+        motivos.append("Le falta la firma electrónica del agente aduanal.")
+    if re.search(r"ACUSE\s*ELECTRONICO.*?VALIDACION\s*:?\s*(?:[-—–_.]+|\s*$)", n, re.S) and not re.search(r"VALIDACION\s*:?\s*[A-Z0-9]{8}", n):
+        motivos.append("No tiene acuse electrónico de validación.")
+    p["pago"]["motivos"] = motivos
+    borrador = motivos and motivos[0].startswith("Dice PROFORMA")
+    if p["fecha_pago"] and senales and not borrador:
+        p["estado_pago"] = "pagado"
+    elif borrador or not p["fecha_pago"] or len(motivos) >= 3:
+        p["estado_pago"] = "sin_pagar"
+    else:
+        p["estado_pago"] = "dudoso"
 
     # Facturas que ampara
     facturas = []
@@ -150,7 +214,20 @@ def pedimento(texto: str) -> dict:
     for i, m in enumerate(encontradas):
         fin = encontradas[i + 1].start() if i + 1 < len(encontradas) else len(t)
         bloque = t[m.end():fin]
-        desc = re.sub(r"\b[1l|]ADC\b", "IADC", _busca(r"DESCRIPCI[OÓ]N\s*:?\s*(.+)", bloque))   # OCR: lADC → IADC
+        desc = _busca(r"DESCRIPCI[OÓ]N\s*:?\s*(.+)", bloque)
+        valores = []
+        if not desc:
+            # Formato en tabla: la descripción son los renglones de texto que siguen, luego un renglón de valores
+            lineas = []
+            for linea in bloque.strip().splitlines():
+                if re.fullmatch(r"(?:\s*" + NUM + r")+\s*", linea):
+                    valores = [_num(v) for v in linea.split()]
+                    break
+                if HOJA.match(linea) or re.match(r"\s*(OBSERVACIONES|MARCA|\d{1,4}\s+\d{8})", linea, re.I):
+                    break
+                lineas.append(linea.strip())
+            desc = " ".join(lineas)
+        desc = re.sub(r"\b[1l|]ADC\b", "IADC", desc)   # OCR: lADC → IADC
         desc = re.sub(r"(IADC\s*)\$", r"\1S", desc)                                               # OCR: $223 → S223
         serie = _SERIE.search(bloque)
         parte = _PARTE.search(bloque)
@@ -162,7 +239,8 @@ def pedimento(texto: str) -> dict:
             "umt": _digitos(m.group(8)), "cantidad_umt": _num(m.group(9)), "pais_vc": m.group(10), "pais_od": m.group(11),
             "descripcion": desc,
             "valor_aduana": _num(_busca(r"IMP\.?\s*PRECIO\s*PAG\.?\s*:?\s*(" + NUM + ")", bloque))
-                            or _num(_busca(r"VAL\s*ADU\s*/\s*USD\s*:?\s*(\S+)", bloque)),
+                            or _num(_busca(r"VAL\s*ADU\s*/\s*USD\s*:?\s*(\S+)", bloque))
+                            or (valores[0] if valores else None),
             "serie": limpia_id(serie.group(1)) if serie else "",
             "parte": limpia_id(parte.group(1)) if parte else "",
             "factura": limpia_id(fact.group(1)) if fact else "",
