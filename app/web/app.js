@@ -298,7 +298,7 @@ async function cargaDocumentos() {
     pintaTotales(r.totales);
     $('#tabla-ped').innerHTML = `<thead><tr><th>Pedimento</th><th>Pago</th><th>Partidas</th><th>Facturas que ampara</th><th>Archivo</th><th></th></tr></thead><tbody>${
       r.pedimentos.map(p => `<tr><td class="mono nw"><strong>${esc(p.numero || '(sin número)')}</strong><br><span class="s">Clave ${esc(p.clave)} · entrada ${esc(p.fecha_entrada || '—')}</span></td>
-        <td>${badge(p.estado_pago)}<br><span class="s">${esc(p.fecha_pago || 'sin fecha de pago')}</span></td><td>${p.partidas}</td>
+        <td>${badge(p.estado_pago)}<br><span class="s">${p.estado_pago === 'pagado' ? 'pagado el ' + esc(p.fecha_pago) : esc((p.motivos || [])[0] || 'sin fecha de pago')}</span>${(p.motivos || []).length > 1 && p.estado_pago !== 'pagado' ? `<br><span class="s" title="${esc(p.motivos.slice(1).join(' '))}">y ${p.motivos.length - 1} motivo${p.motivos.length > 2 ? 's' : ''} más</span>` : ''}</td><td>${p.partidas}</td>
         <td>${p.facturas.map(f => `<span class="badge ${f.cargada ? 'b-ok' : 'b-err'}" title="${f.cargada ? 'Cargada' : 'Falta cargarla'}">${esc(f.numero)}</span>`).join(' ') || '—'}</td>
         <td>${esc(p.archivo)}<br><span class="s">${p.paginas} ${p.paginas === 1 ? 'hoja' : 'hojas'}${p.ocr ? ' · escaneado' : ''}</span></td>
         <td class="nw"><button class="btn mini" type="button" data-explica="${p.doc_id}">Explicado</button> <a class="btn mini" href="${archivoUrl(p.doc_id)}" target="_blank" rel="noopener">Abrir</a>
