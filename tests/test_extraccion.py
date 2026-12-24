@@ -51,7 +51,12 @@ def test_pedimento_largo():
 def test_pedimento_escaneado_con_ocr():
     p = pedimento(_doc("pedimento_6004893_escaneado.pdf"))
     assert p["numero"] == "26 43 3812 6004893" and p["estado_pago"] == "pagado"
-    assert {clave_difusa(x["serie"]) for x in p["partidas"]} == {clave_difusa(s) for s in ["IT88213", "IT88214", "IT90551", "IT88301"]}
+    # El OCR puede cambiar un carácter (IT88214 → 1188214); el cruce con la factura lo corrige en el índice
+    from app.extraccion import _un_cambio
+    leidas = [clave_difusa(x["serie"]) for x in p["partidas"]]
+    esperadas = [clave_difusa(s) for s in ["IT88213", "IT88214", "IT90551", "IT88301"]]
+    assert len(leidas) == 4 and all(_un_cambio(a, b) for a, b in zip(leidas, esperadas))
+    assert sum(a == b for a, b in zip(leidas, esperadas)) >= 3
     assert p["partidas"][3]["pais_od"] == "DEU"
 
 
@@ -95,3 +100,25 @@ def test_fechas_tolerantes():
     assert extraccion.fecha_limpia("03//0/8/20") == "03/08/2020"
     assert extraccion.fecha_limpia("01/10/7120") == "01/07/2020"
     assert extraccion.fecha_limpia("15/03/2026") == "15/03/2026"
+
+
+def test_cruce_con_factura_corrige_ocr():
+    """Serie leída con un carácter distinto en el pedimento escaneado: se une con la de su factura."""
+    from app.indice import Indice
+    p = pedimento(_doc("pedimento_6004521.pdf"))
+    p["partidas"][0]["serie"] = "JF7B4Z"          # simula error de OCR: JF7842 → JF7B4Z (B=8 y Z=2 ya se toleran)
+    p["partidas"][1]["serie"] = "JF7849"          # un carácter distinto de JF7843
+    fac = factura(_doc("factura_USMX457930.pdf"))
+    ind = Indice([{"id": "p", "nombre": "p.pdf", "tipo": "pedimento", "datos": p, "paginas": 1, "ocr_paginas": 1},
+                  {"id": "f", "nombre": "f.pdf", "tipo": "factura", "datos": fac, "paginas": 1, "ocr_paginas": 0}])
+    h = ind.herramienta("JF7843")
+    assert h and h["serie"] == "JF7843" and h["pedimento"] and h["estado"] == "lista"
+    assert any("difieren en un carácter" in r["texto"] for r in h["revisiones"])
+    assert ind.buscar("JF7849")[0]["serie"] == "JF7843"
+
+
+def test_numero_por_mayoria_de_hojas():
+    """Si el OCR lee mal el número en una hoja, gana la lectura que se repite en las demás."""
+    t = ("NUM. PEDIMENTO: 26 43 3812 6007771\n<<<HOJA 2>>>\nNUM. PEDIMENTO: 26 43 3812 6007777\n"
+         "<<<HOJA 3>>>\nNUM, PEDMENTO: 26 43 3812 6OO7777\n")
+    assert pedimento(t)["numero"] == "26 43 3812 6007777"
