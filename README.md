@@ -54,6 +54,28 @@ El diseño salió de **entrevistas con personal de Supply Chain de una empresa d
 
 **7. Convierte escaneados en PDF con texto**, para que el buscador normal del PDF funcione.
 
+## Qué tan bien lee (evaluación)
+
+Para saber si serviría con documentos reales, `scripts/evaluar.py` genera pedimentos ficticios con respuesta conocida, los "maltrata" como pasa en la práctica y mide cada dato. Resultados completos en [evaluacion/RESULTADOS.md](evaluacion/RESULTADOS.md).
+
+| Documento | Series leídas | Herramienta encontrada con país y HTC correctos |
+|---|---|---|
+| PDF original del sistema | 100% | 100% |
+| Escaneo de oficina (150–300 ppp) | 100% | 100% |
+| Escaneo de baja resolución (100–120 ppp) | 97.9% | 97.9% |
+| Escaneo chueco, con manchas, fotocopia de fotocopia | 100% | 100% |
+| Foto con celular (perspectiva y sombra) | 100% | 95.7% |
+| JPEG muy comprimido (WhatsApp) | 93.6% | 93.6% |
+| Con sello y firma encima | 100% | 100% |
+| Borroso, fuera de foco | 70.2% | 61.7% |
+| Fax en blanco y negro | 57.4% | 57.4% |
+| **Pedimento de 75 hojas (960 partidas) escaneado a 200 ppp** | **94.7%** (99.9% aparece como primer resultado) | — · 4.7 min en 1 núcleo |
+
+- **Ningún pedimento sin pagar se marcó como pagado** en las 44 lecturas. Cuando el sello del banco se ve pero la fecha no se alcanza a leer, queda como "pago por revisar", no como pagado.
+- Cuando el OCR duda, la herramienta lo dice en lugar de adivinar: partidas difíciles de leer, número de pedimento que no se leyó igual en todas las hojas (se vota carácter por carácter entre hojas) y series que difieren en un carácter entre pedimento y factura (se unen y se pide confirmarlo).
+- Las mejoras salieron de esta misma evaluación: en la primera corrida, un escaneo chueco 3° o a 100 ppp leía **0** series. Se agregó enderezado automático, lectura de la imagen en su resolución original, borrado de las líneas de la tabla sin binarizar el texto y reglas tolerantes para los renglones de partida.
+- Límite honesto: con documentos borrosos o de fax conviene pedir un escaneo mejor; la herramienta lo detecta porque encuentra pocas partidas.
+
 ## Privacidad
 
 - **Demo pública:** cada visitante tiene su propio espacio, invisible para los demás, y todo se borra a las 24 horas. Usa los documentos **ficticios** de ejemplo.
@@ -70,7 +92,7 @@ El diseño salió de **entrevistas con personal de Supply Chain de una empresa d
 | Datos | SQLite |
 | Reportes | openpyxl (Excel), ZIP del expediente |
 | Panel | HTML, CSS y JavaScript sin frameworks, modo claro y oscuro |
-| Calidad | 19 pruebas automáticas (pytest) en GitHub Actions, con OCR real |
+| Calidad | 23 pruebas automáticas (pytest) en GitHub Actions, con OCR real |
 | Publicación | Docker en Render (con Tesseract) · ejecutable de Windows con PyInstaller (con Tesseract adentro), armado y probado por GitHub Actions |
 
 ```
@@ -87,6 +109,7 @@ app/
 └── web/            panel
 scripts/generar_ejemplo.py  pedimentos y facturas ficticios (incluye escaneados y uno de 40 partidas)
 scripts/precalcular.py      lectura previa del ejemplo para la demo
+scripts/evaluar.py          evaluación de precisión con documentos degradados
 escritorio.py               versión de escritorio
 ```
 
@@ -99,6 +122,7 @@ uvicorn app.main:app --reload          # http://localhost:8000
 python escritorio.py                   # versión de escritorio
 pytest -v
 python scripts/generar_ejemplo.py && python -m scripts.precalcular   # regenerar el ejemplo
+python -m scripts.evaluar                                          # evaluación de precisión (~10 min)
 ```
 
 ## Límites conocidos
