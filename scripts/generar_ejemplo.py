@@ -140,8 +140,9 @@ def _fmt(n: float, dec: int = 2) -> str:
 
 # ---------------------------------------------------------------- pedimento
 class Hoja:
-    def __init__(self, c: canvas.Canvas, titulo: str, total_paginas_marca: str):
+    def __init__(self, c: canvas.Canvas, titulo: str, total_paginas_marca: str, encabezado: str = ""):
         self.c = c
+        self.encabezado = encabezado
         self.titulo = titulo
         self.y = ALTO - M
         self.pagina = 0
@@ -159,6 +160,11 @@ class Hoja:
         c.setFont("Helvetica", 7)
         c.drawRightString(ANCHO - M, ALTO - M - 4, f"Página {self.pagina} de {self.marca}")
         self.y = ALTO - M - 14
+        if self.pagina > 1 and self.encabezado:   # hojas secundarias: se repite el número de pedimento (como el formato oficial)
+            c.setFont("Helvetica-Bold", 7)
+            c.rect(M, self.y - 11, ANCHO - 2 * M, 11)
+            c.drawString(M + 2, self.y - 8, self.encabezado)
+            self.y -= 13
 
     def espacio(self, alto):
         if self.y - alto < M + 20:
@@ -217,7 +223,8 @@ def dibujar_pedimento(p: Pedimento, cat: dict[str, Herramienta], destino: Path) 
         buf = io.BytesIO() if paso == "medir" else str(destino)
         c = canvas.Canvas(buf, pagesize=letter)
         c.setTitle(f"Pedimento {p.numero}")
-        h = Hoja(c, "PEDIMENTO", str(total) if paso == "dibujar" else "?")
+        h = Hoja(c, "PEDIMENTO", str(total) if paso == "dibujar" else "?",
+                 encabezado=f"NUM. PEDIMENTO: {p.numero}   T. OPER: IMP   CVE. PEDIMENTO: {p.clave}   RFC: {IMPORTADOR['rfc']}")
         h.fila([(3, f"NUM. PEDIMENTO: {p.numero}"), (1.2, "T. OPER: IMP"), (1.4, f"CVE. PEDIMENTO: {p.clave}"),
                 (1.4, f"REGIMEN: {'TEM' if temporal else 'IMD'}"), (2.2, "CERTIFICACIONES")], bold=True)
         h.fila([(1.3, "DESTINO: 9"), (1.7, f"TIPO CAMBIO: {p.tipo_cambio:.4f}"),
