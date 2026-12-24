@@ -12,7 +12,7 @@ from datetime import datetime
 
 from .barrenas import medida as medida_de, normaliza
 from .catalogos import fraccion_con_puntos, nombre_pais
-from .extraccion import clave_difusa
+from .extraccion import _un_cambio, clave_difusa
 
 SINONIMOS = {"BIT": "BARRENA", "BITS": "BARRENA", "BROCA": "BARRENA", "TREPANO": "BARRENA", "TRICONO": "TRICONICA",
              "TRICONE": "TRICONICA", "REAMER": "AMPLIADOR", "CUTTER": "CORTADORES", "CUTTERS": "CORTADORES",
@@ -43,6 +43,7 @@ class Indice:
                 self._agrega_pedimento(d)
             elif d["tipo"] == "factura":
                 self._agrega_factura(d)
+        self._concilia_ocr()
         for h in self.herramientas.values():
             self._completa(h)
 
@@ -68,8 +69,33 @@ class Indice:
                 "aduana": p.get("aduana", ""), "hoja": pa["hoja"], "sec": pa["sec"], "fraccion": pa["fraccion"], "nico": pa["nico"],
                 "pais_od": pa["pais_od"], "pais_vc": pa["pais_vc"], "descripcion": pa["descripcion"], "parte": pa["parte"],
                 "serie": pa["serie"], "factura": pa["factura"], "valor_aduana": pa.get("valor_aduana"), "barrena": pa.get("barrena"),
-                "ocr": bool(d.get("ocr_paginas")),
+                "ocr": bool(d.get("ocr_paginas")), "nota_ocr": pa.get("nota_ocr", ""), "numero_dudoso": p.get("numero_dudoso", ""),
             })
+
+    def _concilia_ocr(self) -> None:
+        """Si una serie solo aparece en el pedimento y otra solo en la factura que ese pedimento declara, y difieren
+        en un carácter, casi seguro es el mismo número leído distinto por el OCR: se unen y se deja una nota."""
+        solo_ped = [k for k, h in self.herramientas.items() if h["pedimentos"] and not h["facturas"]]
+        solo_fac = {k: h for k, h in self.herramientas.items() if h["facturas"] and not h["pedimentos"]}
+        for k in solo_ped:
+            h = self.herramientas[k]
+            declaradas = {clave_difusa(p["factura"]) for p in h["pedimentos"] if p.get("factura")}
+            candidatas = [k2 for k2, h2 in solo_fac.items()
+                          if _un_cambio(k, k2) and any(clave_difusa(f["numero"]) in declaradas for f in h2["facturas"])]
+            if len(candidatas) != 1:
+                continue
+            otra = solo_fac.pop(candidatas[0])
+            del self.herramientas[candidatas[0]]
+            del self.herramientas[k]
+            # Se queda la clave del documento que no pasó por OCR (más confiable); si ambos, la de la factura
+            base = h if not any(p["ocr"] for p in h["pedimentos"]) and all(f["ocr"] for f in otra["facturas"]) else otra
+            union = {"clave": base["clave"], "series_vistas": h["series_vistas"] + otra["series_vistas"],
+                     "pedimentos": h["pedimentos"], "facturas": otra["facturas"]}
+            nota = (f"El número de serie se leyó distinto en el pedimento ({h['series_vistas'][0]}) y en la factura "
+                    f"({otra['series_vistas'][0]}): difieren en un carácter y se tomaron como la misma herramienta. Confírmalo.")
+            for p in union["pedimentos"]:
+                p["nota_ocr"] = nota
+            self.herramientas[base["clave"]] = union
 
     def _agrega_factura(self, d: dict) -> None:
         f = d["datos"]
@@ -164,6 +190,12 @@ class Indice:
         partes = {clave_difusa(a["parte"]) for a in h["pedimentos"] + h["facturas"] if a.get("parte")}
         if len(partes) > 1:
             r.append({"nivel": "advertencia", "texto": "El número de parte no es igual en todos los documentos: revisa cuál es el correcto."})
+        for a in h["pedimentos"][:1]:
+            if a.get("numero_dudoso"):
+                r.append({"nivel": "advertencia", "texto": a["numero_dudoso"]})
+        for a in h["pedimentos"]:
+            if a.get("nota_ocr"):
+                r.append({"nivel": "advertencia", "texto": f"Pedimento {a['numero']}, hoja {a['hoja']}: {a['nota_ocr']}"})
         if any(a["ocr"] for a in h["pedimentos"] + h["facturas"]):
             r.append({"nivel": "info", "texto": "Algún documento de esta herramienta estaba escaneado y se leyó con OCR: confirma los datos contra la imagen."})
         return r
@@ -199,7 +231,7 @@ class Indice:
                 continue
             puntos = 0
             if q:
-                if q_clave == h["clave"]:
+                if q_clave == h["clave"] or q_clave in {clave_difusa(x) for x in h["series_vistas"]}:
                     puntos += 1000
                 elif q_clave and q_clave == clave_difusa(h["parte"]):
                     puntos += 600

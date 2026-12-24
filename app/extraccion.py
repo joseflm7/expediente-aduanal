@@ -130,7 +130,32 @@ def _digitos(t: str) -> str:
 def pedimento(texto: str) -> dict:
     t = texto
     p: dict = {}
-    p["numero"] = re.sub(r"\s+", " ", _busca(r"NUM\.?\s*PEDIMENTO\s*:?\s*(\d{2}\s*\d{2}\s*\d{4}\s*\d{7})", t))
+    # El número viene en el encabezado de cada hoja: se vota carácter por carácter entre todas las lecturas,
+    # así una hoja (o un dígito) mal leído por el OCR no lo arruina
+    d_ = r"[0-9OIlSB/,]"
+    lecturas = [re.sub(r"\s+", "", _digitos(m.group(1)).replace("/", "7").replace(",", "7")) for m in re.finditer(
+        r"N\W?[UÚ]M\W*\s*PE\w{0,2}M\w{0,3}NTO\s*:?\s*(" + d_ + r"{2}\s*" + d_ + r"{2}\s*" + d_ + r"{4}\s*" + d_ + r"{7})", t, re.I)]
+    lecturas = [x for x in lecturas if len(x) == 15]
+    if lecturas:
+        from collections import Counter
+        votos, acuerdo = [], 1.0
+        for i in range(15):
+            digitos = [x[i] for x in lecturas if x[i].isdigit()]
+            if digitos:
+                ganador, cuenta = Counter(digitos).most_common(1)[0]
+                acuerdo = min(acuerdo, cuenta / len(digitos))
+                votos.append(ganador)
+            else:
+                votos.append("?")
+        n = "".join(votos)
+        fmt = lambda x: f"{x[:2]} {x[2:4]} {x[4:8]} {x[8:]}"  # noqa: E731
+        p["numero"] = fmt(n) if "?" not in n else ""
+        if len(lecturas) >= 2 and acuerdo < 0.8:
+            otras = [fmt(x) for x, _ in Counter(lecturas).most_common(4) if fmt(x) != p["numero"]][:3]
+            p["numero_dudoso"] = (f"El número de pedimento no se leyó igual en todas las hojas (también salió {', '.join(otras)}). "
+                                  "Confírmalo en el original.")
+    else:
+        p["numero"] = ""
     p["tipo_operacion"] = _busca(r"T\.?\s*OPER\s*:?\s*(IMP|EXP|[12])\b", t).upper()
     p["clave"] = _clave_pedimento(_busca(r"CVE\.?\s*PEDIMENTO\s*:?\s*([A-Z0-9]{2})", t))
     p["regimen"] = _busca(r"REGIMEN\s*:?\s*([A-Z]{3})", t).upper()
@@ -194,9 +219,15 @@ def pedimento(texto: str) -> dict:
         motivos.append("No tiene acuse electrónico de validación.")
     p["pago"]["motivos"] = motivos
     borrador = motivos and motivos[0].startswith("Dice PROFORMA")
-    if p["fecha_pago"] and senales and not borrador:
+    if borrador:
+        p["estado_pago"] = "sin_pagar"
+    elif p["fecha_pago"] and senales:
         p["estado_pago"] = "pagado"
-    elif borrador or not p["fecha_pago"] or len(motivos) >= 3:
+    elif len(senales) >= 2 and not p["fecha_pago"]:
+        # Se ve el sello del banco pero no se alcanzó a leer la fecha (OCR): no se da por pagado ni por no pagado
+        p["estado_pago"] = "dudoso"
+        p["pago"]["motivos"] = ["Trae datos del banco pero no se pudo leer la fecha de pago: revísalo en el original."]
+    elif not p["fecha_pago"] or len(motivos) >= 3:
         p["estado_pago"] = "sin_pagar"
     else:
         p["estado_pago"] = "dudoso"
@@ -208,47 +239,172 @@ def pedimento(texto: str) -> dict:
                          "valor_moneda": _num(m.group(5)), "factor": _num(m.group(6)), "valor_dolares": _num(m.group(7))})
     p["facturas"] = facturas
 
-    # Partidas
+    # Partidas. Se buscan los renglones de partida con reglas tolerantes al OCR y, además, cada "NUM. SERIE":
+    # si el renglón de una partida salió ilegible, la serie no se pierde (se rescata con lo que haya alrededor).
     partidas = []
-    encontradas = list(_PARTIDA.finditer(t))
-    for i, m in enumerate(encontradas):
-        fin = encontradas[i + 1].start() if i + 1 < len(encontradas) else len(t)
-        bloque = t[m.end():fin]
-        desc = _busca(r"DESCRIPCI[OÓ]N\s*:?\s*(.+)", bloque)
-        valores = []
-        if not desc:
-            # Formato en tabla: la descripción son los renglones de texto que siguen, luego un renglón de valores
-            lineas = []
-            for linea in bloque.strip().splitlines():
-                if re.fullmatch(r"(?:\s*" + NUM + r")+\s*", linea):
-                    valores = [_num(v) for v in linea.split()]
-                    break
-                if HOJA.match(linea) or re.match(r"\s*(OBSERVACIONES|MARCA|\d{1,4}\s+\d{8})", linea, re.I):
-                    break
-                lineas.append(linea.strip())
-            desc = " ".join(lineas)
-        desc = re.sub(r"\b[1l|]ADC\b", "IADC", desc)   # OCR: lADC → IADC
-        desc = re.sub(r"(IADC\s*)\$", r"\1S", desc)                                               # OCR: $223 → S223
-        serie = _SERIE.search(bloque)
-        parte = _PARTE.search(bloque)
-        fact = _FACT_PARTIDA.search(bloque)
-        partidas.append({
-            "sec": int(m.group(1)), "hoja": _hoja_de(t, m.start()),
-            "fraccion": _digitos(m.group(2)), "nico": _digitos(m.group(3)), "vinculacion": _digitos(m.group(4)),
-            "metodo_valoracion": _digitos(m.group(5)), "umc": _digitos(m.group(6)), "cantidad_umc": _num(m.group(7)),
-            "umt": _digitos(m.group(8)), "cantidad_umt": _num(m.group(9)), "pais_vc": m.group(10), "pais_od": m.group(11),
-            "descripcion": desc,
-            "valor_aduana": _num(_busca(r"IMP\.?\s*PRECIO\s*PAG\.?\s*:?\s*(" + NUM + ")", bloque))
-                            or _num(_busca(r"VAL\s*ADU\s*/\s*USD\s*:?\s*(\S+)", bloque))
-                            or (valores[0] if valores else None),
-            "serie": limpia_id(serie.group(1)) if serie else "",
-            "parte": limpia_id(parte.group(1)) if parte else "",
-            "factura": limpia_id(fact.group(1)) if fact else "",
-            "contribuciones": [{"concepto": c.group(1), "tasa": _num(c.group(2)), "fp": c.group(3), "importe": _num(c.group(4))}
-                               for c in re.finditer(r"(IVA|IGI|IEPS|DTA)\s+TASA\s+([\d.]+)\s+F\.?P\.?\s+(\d{1,2})\s+IMPORTE\s+(" + NUM + "|O)", bloque)],
-            "barrena": analiza(desc),
-        })
+    renglones = _renglones_partida(t)
+    series = list(_SERIE.finditer(t))
+    usadas: set[int] = set()
+    for i, (ini_r, fin_r, campos) in enumerate(renglones):
+        fin = renglones[i + 1][0] if i + 1 < len(renglones) else len(t)
+        propias = [k for k, m in enumerate(series) if fin_r <= m.start() < fin]
+        corte = series[propias[1]].start() if len(propias) > 1 else fin
+        corte = t.rfind("\n", fin_r, corte) if len(propias) > 1 else corte
+        if propias:
+            usadas.add(propias[0])
+        partidas.append(_partida(t, ini_r, t[fin_r:max(corte, fin_r)], campos))
+    # Series sin renglón de partida legible
+    inicio_partidas = max(0, t.upper().find("PARTIDAS"))
+    for k, m in enumerate(series):
+        if k in usadas or m.start() < inicio_partidas:
+            continue
+        previa = series[k - 1].end() if k else inicio_partidas
+        previa = max(previa, max((r[1] for r in renglones if r[1] <= m.start()), default=0))
+        segmento = t[t.find("\n", previa) + 1 if t.find("\n", previa) != -1 else previa: t.find("\n", m.end()) if t.find("\n", m.end()) != -1 else len(t)]
+        campos = _renglon_suelto(segmento)
+        partidas.append(_partida(t, m.start(), segmento, campos, rescatada=True))
+    partidas.sort(key=lambda x: x["_pos"])
+    # La factura de cada partida debe ser una de las que declara el pedimento: si el OCR cambió un carácter, se corrige
+    declaradas = [f["numero"] for f in facturas]
+    for x in partidas:
+        if x["factura"] and x["factura"] not in declaradas:
+            parecidas = [d for d in declaradas if _un_cambio(clave_difusa(x["factura"]), clave_difusa(d))]
+            if len(parecidas) == 1:
+                x["factura"] = parecidas[0]
+    anterior = 0
+    for x in partidas:
+        x.pop("_pos")
+        if not x.get("sec"):
+            x["sec"] = anterior + 1      # partida rescatada: se numera después de la anterior
+        anterior = x["sec"]
     p["partidas"] = partidas
+    return p
+
+
+# ------------------------------------------------------------------ partidas tolerantes al OCR
+_BASURA = re.compile(r"[‘’'\"“”¡!\[\]´`°«»;_~]")
+_A_DIGITO = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "I": "1", "l": "1", "|": "1", "i": "1",
+                           "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "g": "9"})
+
+
+def _pais(token: str) -> str:
+    """'USA', 'USA.', 'LISA' (U leída como LI), 'U5A' → 'USA'. Solo devuelve códigos del catálogo."""
+    from .catalogos import PAISES
+    s = re.sub(r"[^A-Za-z0-9]", "", token or "").upper().replace("LI", "U").replace("5", "S").replace("0", "O").replace("1", "I")
+    if s in PAISES:
+        return s
+    if len(s) in (3, 4):
+        cerca = [c for c in PAISES if len(s) == 3 and sum(a != b for a, b in zip(s, c)) == 1]
+        if len(s) == 4:
+            cerca = [c for c in PAISES if c in (s[1:], s[:3])]
+        if len(cerca) == 1:
+            return cerca[0]
+    return ""
+
+
+def _renglon(linea: str) -> dict | None:
+    """Renglón de partida: SEC FRACCIÓN NICO VINC MET.VAL UMC CANT UMT CANT P.V/C P.O/D (con errores de OCR)."""
+    toks = _BASURA.sub(" ", linea).split()
+    if len(toks) < 4 or not re.fullmatch(r"\d{1,4}", toks[0].translate(_A_DIGITO)):
+        return None
+    fr = toks[1].translate(_A_DIGITO).replace(".", "")
+    if not re.fullmatch(r"\d{8}", fr) or not 1 <= int(fr[:2]) <= 98:
+        return None
+    paises = [(i, _pais(x)) for i, x in enumerate(toks) if i >= 2 and _pais(x)]
+    if not paises:
+        return None
+    medio = [x.translate(_A_DIGITO).replace(",", ".") for x in toks[2:paises[0][0]]]
+    medio = [x for x in medio if re.fullmatch(r"\d+(?:\.\d+)?", x)]
+    c = {"sec": int(toks[0].translate(_A_DIGITO)), "fraccion": fr, "nico": "", "vinculacion": "", "metodo_valoracion": "",
+         "umc": "", "cantidad_umc": None, "umt": "", "cantidad_umt": None,
+         "pais_vc": paises[-2][1] if len(paises) > 1 else "", "pais_od": paises[-1][1]}
+    if len(medio) == 7:
+        c.update(nico=medio[0], vinculacion=medio[1], metodo_valoracion=medio[2], umc=medio[3], cantidad_umc=_num(medio[4]),
+                 umt=medio[5], cantidad_umt=_num(medio[6]))
+    elif medio and len(medio[0]) <= 2:
+        c["nico"] = medio[0]
+    return c
+
+
+def _un_cambio(a: str, b: str) -> bool:
+    """True si a y b son iguales o difieren en un solo carácter (cambiado, sobrante o faltante)."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    corto, largo = sorted((a, b), key=len)
+    return any(largo[:i] + largo[i + 1:] == corto for i in range(len(largo)))
+
+
+def _renglones_partida(t: str) -> list[tuple[int, int, dict]]:
+    salida = []
+    pos = 0
+    for linea in t.splitlines(keepends=True):
+        c = _renglon(linea)
+        if c:
+            salida.append((pos, pos + len(linea.rstrip("\n")), c))
+        pos += len(linea)
+    return salida
+
+
+def _renglon_suelto(segmento: str) -> dict:
+    """Cuando el renglón no se pudo leer completo: rescata la fracción y los países que se alcancen a ver."""
+    c = {"sec": None, "fraccion": "", "nico": "", "vinculacion": "", "metodo_valoracion": "", "umc": "", "cantidad_umc": None,
+         "umt": "", "cantidad_umt": None, "pais_vc": "", "pais_od": ""}
+    for linea in segmento.splitlines():
+        if re.search(r"SERIE|DESCRIPCI|VAL\s*ADU|CONTRIBUC", linea, re.I):
+            continue
+        toks = _BASURA.sub(" ", linea).split()
+        for i, x in enumerate(toks):
+            d = x.translate(_A_DIGITO).replace(".", "")
+            if not c["fraccion"] and re.fullmatch(r"\d{8}", d) and 1 <= int(d[:2]) <= 98:
+                c["fraccion"] = d
+                if i and re.fullmatch(r"\d{1,4}", toks[i - 1].translate(_A_DIGITO)):
+                    c["sec"] = int(toks[i - 1].translate(_A_DIGITO))
+        paises = [_pais(x) for x in toks if _pais(x)]
+        if c["fraccion"] and paises and not c["pais_od"]:
+            c["pais_od"] = paises[-1]
+            c["pais_vc"] = paises[-2] if len(paises) > 1 else ""
+    return c
+
+
+def _partida(t: str, pos: int, bloque: str, campos: dict, rescatada: bool = False) -> dict:
+    desc = _busca(r"DESCRIPCI[OÓ]N\s*:?\s*(.+)", bloque)
+    valores = []
+    if not desc and not rescatada:
+        # Formato en tabla: la descripción son los renglones de texto que siguen, luego un renglón de valores
+        lineas = []
+        for linea in bloque.strip().splitlines():
+            if re.fullmatch(r"(?:\s*" + NUM + r")+\s*", linea):
+                valores = [_num(v) for v in linea.split()]
+                break
+            if HOJA.match(linea) or re.match(r"\s*(OBSERVACIONES|MARCA|\d{1,4}\s+\d{8})", linea, re.I):
+                break
+            lineas.append(linea.strip())
+        desc = " ".join(lineas)
+    desc = re.sub(r"\b[1l|]ADC\b", "IADC", desc)   # OCR: lADC → IADC
+    desc = re.sub(r"(IADC\s*)\$", r"\1S", desc)     # OCR: $223 → S223
+    serie = _SERIE.search(bloque)
+    parte = _PARTE.search(bloque)
+    fact = _FACT_PARTIDA.search(bloque)
+    p = dict(campos)
+    p.update({
+        "hoja": _hoja_de(t, pos), "_pos": pos,
+        "descripcion": desc,
+        "valor_aduana": _num(_busca(r"IMP\.?\s*PRECIO\s*PAG\.?\s*:?\s*(" + NUM + ")", bloque))
+                        or _num(_busca(r"VAL\s*ADU\s*/\s*USD\s*:?\s*(\S+)", bloque))
+                        or (valores[0] if valores else None),
+        "serie": limpia_id(serie.group(1)) if serie else "",
+        "parte": limpia_id(parte.group(1)) if parte else "",
+        "factura": limpia_id(fact.group(1)) if fact else "",
+        "contribuciones": [{"concepto": c.group(1), "tasa": _num(c.group(2)), "fp": c.group(3), "importe": _num(c.group(4))}
+                           for c in re.finditer(r"(IVA|IGI|IEPS|DTA)\s+TASA\s+([\d.]+)\s+F\.?P\.?\s+(\d{1,2})\s+IMPORTE\s+(" + NUM + "|O)", bloque)],
+        "barrena": analiza(desc),
+    })
+    if rescatada:
+        p["nota_ocr"] = "Renglón de la partida difícil de leer: confirma fracción y país en el original."
     return p
 
 

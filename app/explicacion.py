@@ -30,7 +30,7 @@ def pedimento(p: dict) -> dict:
     if estado != "pagado" and pago.get("motivos"):
         sig_pago += " " + " ".join(pago["motivos"])
     encabezado = [
-        _campo("numero", num, sig_num),
+        _campo("numero", num, (p["numero_dudoso"] + " " if p.get("numero_dudoso") else "") + sig_num),
         _campo("tipo_operacion", p.get("tipo_operacion"), C.explica(C.TIPO_OPERACION, p.get("tipo_operacion"))),
         _campo("clave", p.get("clave"), C.explica(C.CLAVES_PEDIMENTO, p.get("clave"))),
         _campo("regimen", p.get("regimen"), C.explica(C.REGIMENES, p.get("regimen"))),
