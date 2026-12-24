@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from app import extraccion
 from app.extraccion import clasifica, clave_difusa, factura, limpia_id, pedimento, ruta_factura
 from app.lectura import leer, ocr_disponible
 
@@ -73,3 +74,24 @@ def test_cache_de_ejemplo_actualizado():
     cache = json.loads((EJEMPLO / "cache.json").read_text(encoding="utf-8"))
     for p in EJEMPLO.glob("*/*"):
         assert hashlib.sha256(p.read_bytes()).hexdigest() in cache, p.name
+
+
+def test_proforma_formato_tabla():
+    """Texto OCR de una proforma real con formato de tabla (fechas 03//0/8/20, SUBD. de un dígito)."""
+    from pathlib import Path
+    texto = (Path(__file__).parent / "datos" / "pedimento_proforma_ocr.txt").read_text(encoding="utf-8")
+    p = extraccion.pedimento(texto)
+    assert p["estado_pago"] == "sin_pagar"
+    assert any("PROFORMA" in m for m in p["pago"]["motivos"])
+    assert p["fecha_pago"] == "03/08/2020" and p["fecha_entrada"] == "01/07/2020"
+    assert p["proveedor"] == "GENERAL MILLS OPERATIONS, LLC" and p["importador"] == "GIGANTE AZUL S A DE CV"
+    assert len(p["partidas"]) == 1
+    pa = p["partidas"][0]
+    assert pa["fraccion"] == "39041001" and pa["pais_od"] == "USA" and pa["valor_aduana"] == 930439.0
+    assert pa["descripcion"].startswith("POLICLORURO DE VINILO")
+
+
+def test_fechas_tolerantes():
+    assert extraccion.fecha_limpia("03//0/8/20") == "03/08/2020"
+    assert extraccion.fecha_limpia("01/10/7120") == "01/07/2020"
+    assert extraccion.fecha_limpia("15/03/2026") == "15/03/2026"
